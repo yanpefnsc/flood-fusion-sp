@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
 from zoneinfo import ZoneInfo
 
 import geopandas as gpd
@@ -44,6 +44,39 @@ def _montar_timestamp(row: pd.Series, campo_completo: str, campo_data: str, camp
     return ts.astimezone(timezone.utc)
 
 
+def _parse_iso_utc(raw: Any) -> Optional[datetime]:
+    if raw is None or (isinstance(raw, float) and pd.isna(raw)):
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=SP_TZ)
+    return dt.astimezone(timezone.utc)
+
+
+def _montar_timestamp_opcional(
+    row: pd.Series, campo_completo: str, campo_data: str, campo_hora: str
+) -> Optional[datetime]:
+    val_completo = _extrair_campo(row, campo_completo)
+    if val_completo:
+        ts = pd.to_datetime(val_completo)
+        if ts.tzinfo is None:
+            return ts.tz_localize(SP_TZ).astimezone(timezone.utc)
+        return ts.astimezone(timezone.utc)
+
+    val_data = _extrair_campo(row, campo_data, "data", "date", "dia")
+    val_hora = _extrair_campo(row, campo_hora, "hora", "horario", "time", padrao="")
+    if not val_data or not str(val_hora).strip():
+        return None
+
+    ts = pd.to_datetime(f"{val_data} {val_hora}".strip())
+    if ts.tzinfo is None:
+        return ts.tz_localize(SP_TZ).astimezone(timezone.utc)
+    return ts.astimezone(timezone.utc)
+
+
 def carregar_e_padronizar_cge(csv_path: str, geocoder: ItaqueraGeocoder) -> gpd.GeoDataFrame:
     df = pd.read_csv(csv_path, encoding="utf-8-sig")
     features: List[Dict[str, Any]] = []
@@ -54,7 +87,7 @@ def carregar_e_padronizar_cge(csv_path: str, geocoder: ItaqueraGeocoder) -> gpd.
             continue
 
         t_inicio = _montar_timestamp(row, "data_hora_inicio", "data_inicio", "horario_inicio")
-        t_fim = _montar_timestamp(row, "data_hora_fim", "data_fim", "horario_termino")
+        t_fim = _montar_timestamp_opcional(row, "data_hora_fim", "data_fim", "horario_termino")
 
         logradouro_cge = str(_extrair_campo(row, "via_registrada", "logradouro", "via", "rua", "endereco"))
         geom, conf, metodo = geocoder.geocodificar_entidade(logradouro_cge)
@@ -66,7 +99,7 @@ def carregar_e_padronizar_cge(csv_path: str, geocoder: ItaqueraGeocoder) -> gpd.
                 "id_origem": f"cge_{idx}",
                 "fonte": "CGE",
                 "inicio_evento": t_inicio.isoformat(),
-                "fim_evento": t_fim.isoformat(),
+                "fim_evento": t_fim.isoformat() if t_fim else "",
                 "logradouro": logradouro_cge,
                 "sentido": _extrair_campo(row, "sentido", padrao=""),
                 "status_via": status,
@@ -75,6 +108,8 @@ def carregar_e_padronizar_cge(csv_path: str, geocoder: ItaqueraGeocoder) -> gpd.
         }
         features.append(feature)
 
+    if not features:
+        return gpd.GeoDataFrame(columns=["geometry"], geometry="geometry", crs="EPSG:4326")
     return gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
 
 
@@ -83,42 +118,48 @@ def executar_fusao(
     noticias_geojson_path: str = "data/processed/noticias_geolocalizadas.geojson",
     output_geojson_path: str = "data/processed/intransitabilidade_itaquera_final.geojson",
     distancia_buffer_metros: float = 300.0,
+    geocoder: Optional[ItaqueraGeocoder] = None,
 ) -> None:
-    geocoder = ItaqueraGeocoder()
+    geocoder = geocoder or ItaqueraGeocoder()
     gdf_cge = carregar_e_padronizar_cge(cge_csv_path, geocoder)
     gdf_noticias = gpd.read_file(noticias_geojson_path)
 
-    cge_m = gdf_cge.to_crs(epsg=31983)
-    noticias_m = gdf_noticias.to_crs(epsg=31983)
+    cge_m = gdf_cge.to_crs(epsg=31983) if not gdf_cge.empty else gdf_cge
+    noticias_m = gdf_noticias.to_crs(epsg=31983) if not gdf_noticias.empty else gdf_noticias
 
     cge_casados: Set[Any] = set()
-    noticias_casadas: Set[Any] = set()
     registros_finais: List[Dict[str, Any]] = []
 
-    for n_idx, notic in noticias_m.iterrows():
-        t_ini_n = datetime.fromisoformat(str(notic["inicio_evento"]).replace("Z", "+00:00"))
-        t_fim_n = datetime.fromisoformat(str(notic["fim_evento"]).replace("Z", "+00:00"))
-        buffer_geom = notic.geometry.buffer(distancia_buffer_metros)
+    for _, notic in noticias_m.iterrows():
+        t_ini_n = _parse_iso_utc(notic.get("inicio_evento"))
+        t_fim_n = _parse_iso_utc(notic.get("fim_evento"))
+        if t_ini_n is None or t_fim_n is None:
+            continue
 
+        buffer_geom = notic.geometry.buffer(distancia_buffer_metros)
         casamento_encontrado = False
 
         for c_idx, cge in cge_m.iterrows():
-            t_ini_c = datetime.fromisoformat(str(cge["inicio_evento"]).replace("Z", "+00:00"))
-            t_fim_c = datetime.fromisoformat(str(cge["fim_evento"]).replace("Z", "+00:00"))
+            t_ini_c = _parse_iso_utc(cge.get("inicio_evento"))
+            t_fim_c = _parse_iso_utc(cge.get("fim_evento"))
+            if t_ini_c is None:
+                continue
 
-            overlap_temporal = max(t_ini_n, t_ini_c) <= min(t_fim_n, t_fim_c)
+            overlap_temporal = (
+                t_fim_n >= t_ini_c if t_fim_c is None else max(t_ini_n, t_ini_c) <= min(t_fim_n, t_fim_c)
+            )
             intersecao_espacial = buffer_geom.intersects(cge.geometry)
 
             if overlap_temporal and intersecao_espacial:
                 cge_casados.add(c_idx)
-                noticias_casadas.add(n_idx)
                 casamento_encontrado = True
+                fim_combinado = t_fim_n if t_fim_c is None else max(t_fim_n, t_fim_c)
 
                 registros_finais.append({
                     "geometry": notic.geometry,
                     "logradouro": notic.get("logradouro_extraido") or cge.get("logradouro"),
                     "inicio_evento": min(t_ini_n, t_ini_c).isoformat(),
-                    "fim_evento": max(t_fim_n, t_fim_c).isoformat(),
+                    "fim_evento": fim_combinado.isoformat(),
                     "status_fusao": "CONFIRMADO_DUPLO",
                     "fontes": "G1+CGE",
                     "confianca_geral": 1.0,
@@ -129,8 +170,8 @@ def executar_fusao(
             registros_finais.append({
                 "geometry": notic.geometry,
                 "logradouro": notic.get("logradouro_extraido"),
-                "inicio_evento": notic["inicio_evento"],
-                "fim_evento": notic["fim_evento"],
+                "inicio_evento": t_ini_n.isoformat(),
+                "fim_evento": t_fim_n.isoformat(),
                 "status_fusao": "APENAS_MIDIA",
                 "fontes": "G1",
                 "confianca_geral": float(notic.get("confianca_espacial", 0.5)),
@@ -138,17 +179,22 @@ def executar_fusao(
 
     for c_idx, cge in cge_m.iterrows():
         if c_idx not in cge_casados:
+            t_ini_c = _parse_iso_utc(cge.get("inicio_evento"))
+            t_fim_c = _parse_iso_utc(cge.get("fim_evento"))
             registros_finais.append({
                 "geometry": cge.geometry,
                 "logradouro": cge.get("logradouro"),
-                "inicio_evento": cge["inicio_evento"],
-                "fim_evento": cge["fim_evento"],
+                "inicio_evento": t_ini_c.isoformat() if t_ini_c else "",
+                "fim_evento": t_fim_c.isoformat() if t_fim_c else "",
                 "status_fusao": "APENAS_CGE",
                 "fontes": "CGE",
                 "confianca_geral": 0.85,
             })
 
-    gdf_resultado = gpd.GeoDataFrame(registros_finais, crs=31983).to_crs(epsg=4326)
+    if registros_finais:
+        gdf_resultado = gpd.GeoDataFrame(registros_finais, crs=31983).to_crs(epsg=4326)
+    else:
+        gdf_resultado = gpd.GeoDataFrame(columns=["geometry"], geometry="geometry", crs="EPSG:4326")
     dst = Path(output_geojson_path)
     dst.parent.mkdir(parents=True, exist_ok=True)
     gdf_resultado.to_file(dst, driver="GeoJSON")

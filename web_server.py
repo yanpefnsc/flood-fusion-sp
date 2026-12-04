@@ -25,7 +25,11 @@ def load_dashboard(data_dir: Path = DATA) -> dict:
     articles = {}
     cge = []
     collections = {}
-    for path in sorted(data_dir.rglob("*")):
+    paths = sorted(
+        data_dir.rglob("*"),
+        key=lambda p: (0 if "raw" in p.relative_to(data_dir).parts else 1, p.as_posix()),
+    )
+    for path in paths:
         if not path.is_file() or path.suffix not in {".csv", ".jsonl", ".geojson"}:
             continue
         relative = path.relative_to(data_dir).as_posix()
@@ -65,7 +69,7 @@ def load_dashboard(data_dir: Path = DATA) -> dict:
                     raise ValueError("GeoJSON deve ser uma FeatureCollection")
                 entry["count"] = len(collection["features"])
                 collections[path.name] = collection
-        except (ValueError, OSError, TypeError, AttributeError) as exc:
+        except (ValueError, OSError, TypeError, AttributeError, csv.Error) as exc:
             entry["available"] = False
             warnings.append(f"Não foi possível ler {relative}: {exc}")
 
@@ -81,6 +85,8 @@ def load_dashboard(data_dir: Path = DATA) -> dict:
     fused = []
     if final is not None:
         for index, feature in enumerate(final["features"]):
+            if not isinstance(feature, dict):
+                continue
             props = feature.get("properties") or {}
             fused.append({**props, "id": f"fusion-{index}", "kind": "fusion", "status_via": "Intransitável",
                           "geometry": feature.get("geometry"), "original": props})
@@ -106,8 +112,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         route = unquote(urlparse(self.path).path)
         if route == "/api/dashboard":
             try:
-                self.respond(json.dumps(load_dashboard(), ensure_ascii=False).encode(), "application/json; charset=utf-8")
-            except OSError:
+                payload = json.dumps(load_dashboard(), ensure_ascii=False, allow_nan=False).encode()
+                self.respond(payload, "application/json; charset=utf-8")
+            except (OSError, ValueError, TypeError):
                 self.respond(b'{"error":"Falha ao ler os arquivos locais."}', "application/json", 500)
             return
         if route.startswith("/api/files/"):

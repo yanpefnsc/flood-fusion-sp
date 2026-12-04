@@ -1,7 +1,7 @@
 import hashlib
 from datetime import datetime, timezone
 from typing import Optional
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class RawNewsArticle(BaseModel):

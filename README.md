@@ -94,17 +94,23 @@ Produto final: `data/processed/intransitabilidade_itaquera_final.geojson`.
 flood-fusion-sp/
 ├── data/
 │   ├── raw/                  # Notícias brutas (JSON Lines)
-│   └── processed/            # Registros padronizados, malha OSM e GeoJSONs
+│   └── processed/            # Registros padronizados e arquivos gerados
+├── docs/
+│   └── PAINEL_WEB.md         # Documentação do painel web e contratos
+├── frontend/                 # Interface HTML/CSS/JS + Leaflet 1.9.4
 ├── src/
 │   ├── cge/                  # Download e extração dos boletins do SAISP
-│   ├── scraper/              # Modelos Pydantic e coleta de notícias
+│   ├── scraper/              # Modelos Pydantic e coleta de notícias (G1)
 │   ├── ner/                  # Extração de entidades nomeadas
 │   ├── temporal/             # Ancoragem relativa e conversão para ISO 8601
 │   └── spatial/              # Geocodificação, correspondência difusa e fusão
-├── tests/                    # Testes (pytest)
+├── tests/                    # Testes automatizados (pytest / unittest)
 ├── main.py                   # Orquestrador da esteira
+├── web_server.py             # Servidor HTTP local do painel (stdlib)
 └── requirements.txt
 ```
+
+> **Arquivos no repositório vs. gerados em execução:** o repositório versiona os insumos de exemplo (`data/raw/noticias_cge.jsonl`, `data/raw/noticias_itaquera.jsonl`, `data/processed/cge_itaquera.csv` e `data/processed/noticias_anotadas.jsonl`). As saídas intermediárias e o GeoJSON final (`noticias_temporais.jsonl`, `noticias_geolocalizadas.geojson`, `itaquera_network.geojson` e `intransitabilidade_itaquera_final.geojson`) são gerados ao executar o pipeline completo.
 
 ## Instalação e execução
 
@@ -135,20 +141,22 @@ python -m spacy download pt_core_news_sm
 
 ### Pipeline
 
-Pelo orquestrador:
+Pelo orquestrador (pula coleta/NER se os arquivos já existirem; use `--force` para reprocessar):
 
 ```bash
 python main.py
+python main.py --force
 ```
 
 Ou etapa por etapa:
 
 ```bash
-python -m src.cge.download         # registros do CGE (boletins SAISP)
-python -m src.ner.annotate         # entidades nas notícias
-python -m src.temporal.normalize   # janelas de tempo
-python -m src.spatial.geocode      # geometrias das notícias
-python -m src.spatial.fusion       # fusão e GeoJSON final
+python -m src.scraper.g1_scraper                            # coleta de notícias (G1 SP)
+python -m src.cge.download                                  # registros do CGE (boletins SAISP)
+python -m src.ner.annotate --input data/raw/noticias_cge.jsonl
+python -m src.temporal.normalize                            # janelas de tempo
+python -m src.spatial.geocode                               # geometrias das notícias
+python -m src.spatial.fusion                                # fusão e GeoJSON final
 ```
 
 ### Testes
@@ -241,6 +249,9 @@ gdf.explore(column="status_fusao")  # requer folium e mapclassify
 
 <div align="center">
 
-Desenvolvido por **[yanpefnsc](https://github.com/yanpefnsc)**, **[Hyak00](https://github.com/Hyak00)** e **[SrPoggers](https://github.com/YoshiroD)**
+Projeto colaborativo desenvolvido por:
+**[yanpefnsc](https://github.com/yanpefnsc)** (coleta G1, geocodificação OSMnx, fusão espaço-temporal e orquestração) ·
+**[Hyak00](https://github.com/Hyak00)** (download CGE/SAISP, NER e normalização temporal inicial) ·
+**[SrPoggers](https://github.com/YoshiroD)** (painel web interativo, servidor HTTP e testes de integração)
 
 </div>

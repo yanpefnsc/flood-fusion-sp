@@ -12,10 +12,6 @@ from dateutil import parser as date_parser
 
 from src.scraper.models import RawNewsArticle
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] [%(name)s]: %(message)s"
-)
 logger = logging.getLogger("G1Scraper")
 
 
@@ -65,42 +61,43 @@ class G1Scraper:
                         continue
         return ids
 
-    def buscar_urls(self, termos: List[str]) -> List[str]:
-        urls: Set[str] = set()
+    def buscar_urls(self, termos: List[str]) -> List[tuple[str, str]]:
+        urls: dict[str, str] = {}
         feed_url = "https://g1.globo.com/rss/g1/sao-paulo/"
-        logger.info(f"A recolher feed oficial do G1 SP: {feed_url}...")
+        logger.info("A recolher feed oficial do G1 SP: %s...", feed_url)
 
         try:
             resp = self.session.get(feed_url, timeout=10)
             if resp.status_code != 200:
-                logger.warning(f"Resposta inesperada do feed ({resp.status_code}).")
+                logger.warning("Resposta inesperada do feed (%s).", resp.status_code)
                 return []
 
             soup = BeautifulSoup(resp.content, "xml")
-            itens = soup.find_all("item")
-
-            for item in itens:
+            for item in soup.find_all("item"):
                 title_elem = item.find("title")
                 desc_elem = item.find("description")
-                
                 titulo = title_elem.get_text() if title_elem else ""
                 descricao = desc_elem.get_text() if desc_elem else ""
                 texto_item = f"{titulo} {descricao}".lower()
 
-                if any(termo.lower() in texto_item for termo in termos):
-                    link_node = item.find("link")
-                    if link_node:
-                        link_text = link_node.get_text()
-                        if link_text:
-                            url_materia = link_text.split("?")[0].strip()
-                            if "g1.globo.com/sp/" in url_materia:
-                                urls.add(url_materia)
+                matched = [t for t in termos if t.lower() in texto_item]
+                if not matched:
+                    continue
 
-        except Exception as e:
-            logger.error(f"Erro ao processar feed RSS: {e}")
+                link_node = item.find("link")
+                link_text = link_node.get_text() if link_node else ""
+                if not link_text:
+                    continue
 
-        logger.info(f"Total de URLs candidatas encontradas no feed: {len(urls)}")
-        return list(urls)
+                url_materia = link_text.split("?")[0].strip()
+                if "g1.globo.com/sp/sao-paulo/" in url_materia:
+                    urls[url_materia] = ",".join(matched)
+
+        except (requests.RequestException, ValueError) as e:
+            logger.error("Erro ao processar feed RSS: %s", e)
+
+        logger.info("Total de URLs candidatas encontradas no feed: %d", len(urls))
+        return list(urls.items())
 
     def extrair_materia(self, url: str, termo: str) -> Optional[RawNewsArticle]:
         try:
@@ -152,38 +149,43 @@ class G1Scraper:
                 corpo_texto=corpo_texto
             )
 
-        except Exception as e:
-            logger.error(f"Erro ao processar notícia em {url}: {e}")
+        except (requests.RequestException, ValueError, TypeError) as e:
+            logger.error("Erro ao processar notícia em %s: %s", url, e)
             return None
 
-    def executar(self, termos: List[str], output_filename: str = "noticias_itaquera.jsonl"):
+    def executar(self, termos: List[str], output_filename: str = "noticias_itaquera.jsonl") -> int:
         output_path = self.output_dir / output_filename
         ids_existentes = self._obter_ids_existentes(output_path)
-        logger.info(f"Base local carregada: {len(ids_existentes)} artigos já registados.")
+        logger.info("Base local carregada: %d artigos já registados.", len(ids_existentes))
 
-        urls = self.buscar_urls(termos)
+        candidatos = self.buscar_urls(termos)
         novos_registos = 0
 
         with open(output_path, "a", encoding="utf-8") as f:
-            for url in urls:
+            for url, termo_casado in candidatos:
                 article_id = RawNewsArticle.gerar_article_id(url)
                 if article_id in ids_existentes:
-                    logger.debug(f"Artigo {article_id} ignorado (já presente na base).")
+                    logger.debug("Artigo %s ignorado (já presente na base).", article_id)
                     continue
 
-                article = self.extrair_materia(url, termo=",".join(termos))
+                article = self.extrair_materia(url, termo=termo_casado)
                 if article:
                     f.write(article.model_dump_json(by_alias=True) + "\n")
                     ids_existentes.add(article.article_id)
                     novos_registos += 1
-                    logger.info(f"[NOVO] Ingerido: {article.titulo[:50]}...")
-                
+                    logger.info("[NOVO] Ingerido: %s...", article.titulo[:50])
+
                 time.sleep(0.5)
 
-        logger.info(f"Execução finalizada: {novos_registos} novos artigos ingeridos em {output_path}")
+        logger.info("Execução finalizada: %d novos artigos ingeridos em %s", novos_registos, output_path)
+        return novos_registos
 
 
 if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] [%(name)s]: %(message)s",
+    )
     scraper = G1Scraper()
     termos_filtro = [
         "chuva",

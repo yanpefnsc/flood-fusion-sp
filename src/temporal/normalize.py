@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import calendar
 import json
 from pathlib import Path
 import re
@@ -74,6 +75,15 @@ def _anchor_datetime(anchor: str | date | datetime) -> datetime:
     return value.astimezone(SAO_PAULO)
 
 
+def _safe_date(year: int, month: int, day: int) -> date | None:
+    if not (1 <= month <= 12):
+        return None
+    _, max_day = calendar.monthrange(year, month)
+    if not (1 <= day <= max_day):
+        return None
+    return date(year, month, day)
+
+
 def _resolve_date(expression: str, anchor: datetime) -> date:
     folded = _fold(expression)
     if "anteontem" in folded:
@@ -90,12 +100,16 @@ def _resolve_date(expression: str, anchor: datetime) -> date:
         day, month, year = (int(part) for part in numeric_date.groups())
         if year < 100:
             year += 2000
-        return date(year, month, day)
+        resolved = _safe_date(year, month, day)
+        if resolved is not None:
+            return resolved
 
     written_date = re.search(r"\b(\d{1,2})\s+de\s+([a-z]+)(?:\s+de\s+(\d{4}))?", folded)
     if written_date and written_date.group(2) in MONTHS:
         year = int(written_date.group(3) or anchor.year)
-        return date(year, MONTHS[written_date.group(2)], int(written_date.group(1)))
+        resolved = _safe_date(year, MONTHS[written_date.group(2)], int(written_date.group(1)))
+        if resolved is not None:
+            return resolved
 
     weekday_match = re.search(
         r"\b(segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira)?\b", folded
@@ -104,12 +118,13 @@ def _resolve_date(expression: str, anchor: datetime) -> date:
         explicit_day = re.search(r"\(\s*(\d{1,2})\s*\)", folded)
         if explicit_day:
             day_number = int(explicit_day.group(1))
-            candidate = date(anchor.year, anchor.month, day_number)
-            if candidate > anchor.date():
+            candidate = _safe_date(anchor.year, anchor.month, day_number)
+            if candidate is None or candidate > anchor.date():
                 previous_month = (anchor.month - 2) % 12 + 1
                 previous_year = anchor.year - (1 if anchor.month == 1 else 0)
-                candidate = date(previous_year, previous_month, day_number)
-            return candidate
+                candidate = _safe_date(previous_year, previous_month, day_number)
+            if candidate is not None:
+                return candidate
 
         target_weekday = WEEKDAYS[weekday_match.group(1)]
         if re.search(r"\b(?:ultima|ultimo|passada|passado|anterior)\b", folded):
@@ -275,7 +290,12 @@ def processar_noticias_temporais(
                 continue
             item = json.loads(line)
 
-            pub_raw = item.get("published_at") or item.get("data_coleta")
+            pub_raw = (
+                item.get("published_at")
+                or item.get("date")
+                or item.get("data_publicacao")
+                or item.get("data_coleta")
+            )
             anchor = _anchor_datetime(pub_raw) if pub_raw else datetime.now(SAO_PAULO)
 
             mencoes = item.get("temporal_mentions") or []
@@ -305,6 +325,7 @@ def processar_noticias_temporais(
                     "inicio_evento": ini.isoformat(timespec="seconds"),
                     "fim_evento": anchor.isoformat(timespec="seconds"),
                     "texto": "fallback_publicacao",
+                    "detalhes": {"estimated": True, "normalizer": "fallback"},
                 })
 
             item["janelas_temporais"] = janelas

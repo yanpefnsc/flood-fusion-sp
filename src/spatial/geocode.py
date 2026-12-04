@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import geopandas as gpd
 import osmnx as ox
 from shapely import union_all
-from shapely.geometry import Point, mapping
+from shapely.geometry import mapping
 
 from src.spatial.matcher import melhor_correspondencia, normalizar_logradouro
 
@@ -17,12 +17,10 @@ class ItaqueraGeocoder:
         self.cache_path = Path(cache_path)
         self.edges_gdf = self._carregar_ou_baixar_malha()
         self.centroide = self._obter_uniao(self.edges_gdf.geometry).centroid
+        self.nomes_unicos = [n for n in self.edges_gdf["name_clean"].unique() if n and n != "NONE"]
 
     def _obter_uniao(self, geometries: Any) -> Any:
-        try:
-            return union_all(geometries)
-        except Exception:
-            return geometries.unary_union
+        return union_all(geometries)
 
     def _carregar_ou_baixar_malha(self) -> gpd.GeoDataFrame:
         if self.cache_path.exists():
@@ -42,8 +40,7 @@ class ItaqueraGeocoder:
         if not texto_entidade:
             return self.centroide, 0.1, "CENTROIDE_FALLBACK"
 
-        nomes_unicos = [n for n in self.edges_gdf["name_clean"].unique() if n and n != "NONE"]
-        cand, score = melhor_correspondencia(texto_entidade, nomes_unicos, limiar=0.70)
+        cand, score = melhor_correspondencia(texto_entidade, self.nomes_unicos, limiar=0.70)
 
         if cand and score >= 0.70:
             sub = self.edges_gdf[self.edges_gdf["name_clean"] == cand]
@@ -84,8 +81,9 @@ def extrair_nomes_logradouros(entidades: Any) -> List[str]:
 def geocodificar_noticias(
     input_path: str = "data/processed/noticias_temporais.jsonl",
     output_path: str = "data/processed/noticias_geolocalizadas.geojson",
+    geocoder: Optional[ItaqueraGeocoder] = None,
 ) -> None:
-    geocoder = ItaqueraGeocoder()
+    geocoder = geocoder or ItaqueraGeocoder()
     features: List[Dict[str, Any]] = []
 
     src = Path(input_path)
@@ -132,7 +130,10 @@ def geocodificar_noticias(
             }
             features.append(feature)
 
-    gdf = gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
+    if features:
+        gdf = gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
+    else:
+        gdf = gpd.GeoDataFrame(columns=["geometry"], geometry="geometry", crs="EPSG:4326")
     gdf.to_file(dst, driver="GeoJSON")
 
 

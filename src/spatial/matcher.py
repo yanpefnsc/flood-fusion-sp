@@ -70,9 +70,10 @@ def melhor_correspondencia(
 ) -> Tuple[Optional[str], float]:
     alvo_norm = normalizar_logradouro(alvo)
     alvo_nucleo = extrair_nucleo_logradouro(alvo_norm)
-    
-    melhor_cand = None
+
+    melhor_cand: Optional[str] = None
     maior_score = 0.0
+    primeiro_nucleo: Optional[str] = None
 
     for cand in candidatos:
         cand_norm = normalizar_logradouro(cand)
@@ -81,8 +82,9 @@ def melhor_correspondencia(
         if alvo_norm == cand_norm:
             return cand, 1.0
 
-        if alvo_nucleo and alvo_nucleo == cand_nucleo:
-            return cand, 0.95
+        if alvo_nucleo and alvo_nucleo == cand_nucleo and primeiro_nucleo is None:
+            primeiro_nucleo = cand
+            continue
 
         score_completo = similaridade_string(alvo_norm, cand_norm)
         score_nucleo = similaridade_string(alvo_nucleo, cand_nucleo) if alvo_nucleo and cand_nucleo else 0.0
@@ -91,6 +93,9 @@ def melhor_correspondencia(
         if score > maior_score:
             maior_score = score
             melhor_cand = cand
+
+    if primeiro_nucleo is not None:
+        return primeiro_nucleo, 0.95
 
     if maior_score >= limiar:
         return melhor_cand, maior_score
