@@ -169,6 +169,8 @@ python -m pytest
 
 ### Painel web integrado
 
+![Painel web Flood Fusion SP](docs/dashboard-preview.png)
+
 Veja o [guia da entrega do front-end e integração de dados](docs/PAINEL_WEB.md)
 para conhecer as telas, a arquitetura, as limitações e o roteiro de revisão.
 
