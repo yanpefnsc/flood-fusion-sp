@@ -71,6 +71,16 @@ def _iso_local(day: date, clock: str) -> datetime:
     return datetime.combine(day, parsed_time, tzinfo=SAO_PAULO)
 
 
+def _optional_iso_local(day: date, clock: str) -> datetime | None:
+    text = clock.strip()
+    if not text or not re.fullmatch(r"\d{2}:\d{2}(?::\d{2})?", text):
+        return None
+    try:
+        return _iso_local(day, text)
+    except ValueError:
+        return None
+
+
 def parse_report(html: str, source_url: str) -> list[dict[str, str]]:
     """Extract Itaquera records from the report's embedded CGE bulletin."""
     parser = _ParagraphParser()
@@ -88,8 +98,7 @@ def parse_report(html: str, source_url: str) -> list[dict[str, str]]:
 
         occurrence_date = datetime.strptime(prefix.group("date"), "%d/%m/%Y").date()
         start = _iso_local(occurrence_date, match.group("inicio"))
-        end_text = match.group("fim").strip()
-        end = _iso_local(occurrence_date, end_text) if end_text else None
+        end = _optional_iso_local(occurrence_date, match.group("fim"))
         if end and end < start:
             end += timedelta(days=1)
 
