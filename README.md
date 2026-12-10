@@ -135,6 +135,8 @@ python -m spacy download pt_core_news_sm
 
 ### Pipeline
 
+> **Nota para execução rápida:** o repositório já inclui arquivos de amostra em `data/raw/` e `data/processed/`, permitindo rodar os testes (`python -m pytest`) e consultar o painel web (`python web_server.py`) sem precisar executar coleta ao vivo.
+
 Pelo orquestrador:
 
 ```bash
