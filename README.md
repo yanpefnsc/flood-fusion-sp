@@ -5,6 +5,12 @@ Pipeline de dados que cruza notícias com registros oficiais de alagamentos para
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Status](https://img.shields.io/badge/escopo-prova%20de%20conceito-lightgrey)
 
+<p align="center">
+  <img src="docs/img/painel-web.png" alt="Painel web local do Flood Fusion SP com indicadores, mapa e fontes de dados" width="900">
+</p>
+
+<p align="center"><sub>Painel local executado com os dados de amostra do repositório.</sub></p>
+
 ## Problema
 
 Informações sobre alagamentos estão dispersas entre textos jornalísticos não estruturados e boletins tabulares da Defesa Civil. O projeto as unifica em uma única base georreferenciada e com janela de tempo.
