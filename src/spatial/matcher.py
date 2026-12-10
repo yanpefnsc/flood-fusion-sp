@@ -34,8 +34,9 @@ def normalizar_logradouro(nome: Any) -> str:
         nome = nome[0] if nome else ""
     elif not isinstance(nome, str):
         nome = str(nome)
-        if nome.lower() in ("nan", "none"):
-            return ""
+
+    if isinstance(nome, str) and nome.strip().lower() in ("nan", "none"):
+        return ""
 
     txt = limpar_texto(nome)
     for padrao, sub in PREFIXOS_VIARIOS.items():

@@ -90,12 +90,18 @@ def _resolve_date(expression: str, anchor: datetime) -> date:
         day, month, year = (int(part) for part in numeric_date.groups())
         if year < 100:
             year += 2000
-        return date(year, month, day)
+        try:
+            return date(year, month, day)
+        except ValueError:
+            pass
 
     written_date = re.search(r"\b(\d{1,2})\s+de\s+([a-z]+)(?:\s+de\s+(\d{4}))?", folded)
     if written_date and written_date.group(2) in MONTHS:
         year = int(written_date.group(3) or anchor.year)
-        return date(year, MONTHS[written_date.group(2)], int(written_date.group(1)))
+        try:
+            return date(year, MONTHS[written_date.group(2)], int(written_date.group(1)))
+        except ValueError:
+            pass
 
     weekday_match = re.search(
         r"\b(segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira)?\b", folded
@@ -104,12 +110,22 @@ def _resolve_date(expression: str, anchor: datetime) -> date:
         explicit_day = re.search(r"\(\s*(\d{1,2})\s*\)", folded)
         if explicit_day:
             day_number = int(explicit_day.group(1))
-            candidate = date(anchor.year, anchor.month, day_number)
-            if candidate > anchor.date():
+            if day_number > anchor.day:
                 previous_month = (anchor.month - 2) % 12 + 1
                 previous_year = anchor.year - (1 if anchor.month == 1 else 0)
-                candidate = date(previous_year, previous_month, day_number)
-            return candidate
+                try:
+                    return date(previous_year, previous_month, day_number)
+                except ValueError:
+                    pass
+            try:
+                candidate = date(anchor.year, anchor.month, day_number)
+                if candidate > anchor.date():
+                    previous_month = (anchor.month - 2) % 12 + 1
+                    previous_year = anchor.year - (1 if anchor.month == 1 else 0)
+                    candidate = date(previous_year, previous_month, day_number)
+                return candidate
+            except ValueError:
+                pass
 
         target_weekday = WEEKDAYS[weekday_match.group(1)]
         if re.search(r"\b(?:ultima|ultimo|passada|passado|anterior)\b", folded):
@@ -120,6 +136,9 @@ def _resolve_date(expression: str, anchor: datetime) -> date:
             return anchor.date() + timedelta(days=offset)
         offset = (anchor.weekday() - target_weekday) % 7
         return anchor.date() - timedelta(days=offset)
+
+    if _RANGE_RE.fullmatch(expression.strip()) or _TIME_RE.fullmatch(expression.strip()):
+        return anchor.date()
 
     try:
         import dateparser
@@ -185,7 +204,7 @@ def normalize_temporal_expression(
                 "kind": "interval",
                 "start": start.isoformat(timespec="seconds"),
                 "end": end.isoformat(timespec="seconds"),
-                "precision": "minute" if ":" in time_range.group("start") or ("h" in time_range.group("start").lower() and len(time_range.group("start").split("h")[-1]) == 2) else "hour",
+                "precision": "minute" if ":" in time_range.group("start") or ("h" in time_range.group("start").lower() and len(time_range.group("start").lower().split("h")[-1]) == 2) else "hour",
                 "estimated": False,
                 "normalizer": "portuguese_rules",
             }
@@ -196,7 +215,7 @@ def normalize_temporal_expression(
     if clock:
         start = datetime.combine(day, clock, tzinfo=SAO_PAULO)
         end = start + timedelta(hours=1)
-        precision = "minute" if explicit_clock and (":" in explicit_clock.group("clock") or len(explicit_clock.group("clock").split("h")[-1]) == 2) else "hour"
+        precision = "minute" if explicit_clock and (":" in explicit_clock.group("clock") or len(explicit_clock.group("clock").lower().split("h")[-1]) == 2) else "hour"
         return {
             "text": expression,
             "kind": "point",
@@ -269,7 +288,7 @@ def processar_noticias_temporais(
     dst = Path(output_path)
     dst.parent.mkdir(parents=True, exist_ok=True)
 
-    with src.open("r", encoding="utf-8") as f_in, dst.open("w", encoding="utf-8") as f_out:
+    with src.open("r", encoding="utf-8-sig") as f_in, dst.open("w", encoding="utf-8") as f_out:
         for line in f_in:
             if not line.strip():
                 continue
