@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 from zoneinfo import ZoneInfo
 
 from src.cge.download import parse_report
+from src.ner.annotate import annotate_news
 from src.spatial.matcher import melhor_correspondencia, normalizar_logradouro
-from src.temporal.normalize import normalize_temporal_expression
+from src.temporal.normalize import normalize_temporal_expression, processar_noticias_temporais
 
 SP_TZ = ZoneInfo("America/Sao_Paulo")
 
@@ -45,3 +47,34 @@ def test_melhor_correspondencia_matches_core_name():
     match, score = melhor_correspondencia("Rua Cunha Porã", ["RUA CUNHA PORA", "AVENIDA ARICANDUVA"])
     assert match == "RUA CUNHA PORA"
     assert score == 1.0
+
+
+def test_annotate_news_accepts_unaliased_raw_news_fields():
+    record = {
+        "article_id": "raw-1",
+        "data_publicacao": "2024-01-17T10:00:00-03:00",
+        "corpo_texto": "Alagamento ontem às 15h na Avenida Aricanduva.",
+    }
+    annotated = annotate_news(record)
+    assert annotated["temporal_mentions"][0]["start"] == "2024-01-16T15:00:00-03:00"
+    assert any(
+        ent["text"] == "Avenida Aricanduva"
+        for ent in annotated["entities"]["LOGRADOURO"]
+    )
+
+
+def test_processar_noticias_temporais_prefers_data_publicacao_over_data_coleta(tmp_path):
+    src = tmp_path / "anotadas.jsonl"
+    dst = tmp_path / "temporais.jsonl"
+    row = {
+        "article_id": "raw-2",
+        "data_publicacao": "2024-01-17T10:00:00-03:00",
+        "data_coleta": "2026-10-01T10:00:00-03:00",
+        "corpo_texto": "Trecho bloqueado ontem às 15h na Marginal Tietê.",
+    }
+    src.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    processar_noticias_temporais(str(src), str(dst))
+
+    out = json.loads(dst.read_text(encoding="utf-8").strip())
+    assert out["inicio_evento"] == "2024-01-16T15:00:00-03:00"
