@@ -13,10 +13,11 @@ from src.temporal.normalize import extract_temporal_mentions
 
 
 def annotate_news(record: dict[str, Any], nlp: Any | None = None, model_name: str | None = None) -> dict[str, Any]:
-    body = str(record.get("body", ""))
-    published_at = record.get("published_at") or record.get("date")
+    body = str(record.get("body") or record.get("corpo_texto") or "")
+    published_at = record.get("published_at") or record.get("data_publicacao") or record.get("date")
     if not published_at:
-        raise ValueError(f"Notícia sem published_at/date: {record.get('id', '<sem id>')}")
+        article_id = record.get("id") or record.get("article_id") or "<sem id>"
+        raise ValueError(f"Notícia sem published_at/date: {article_id}")
     result = dict(record)
     result["temporal_mentions"] = extract_temporal_mentions(body, published_at)
     result["entities"] = extract_entities(body, nlp=nlp)

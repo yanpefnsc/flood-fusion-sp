@@ -294,7 +294,12 @@ def processar_noticias_temporais(
                 continue
             item = json.loads(line)
 
-            pub_raw = item.get("published_at") or item.get("data_coleta")
+            pub_raw = (
+                item.get("published_at")
+                or item.get("data_publicacao")
+                or item.get("date")
+                or item.get("data_coleta")
+            )
             anchor = _anchor_datetime(pub_raw) if pub_raw else datetime.now(SAO_PAULO)
 
             mencoes = item.get("temporal_mentions") or []
